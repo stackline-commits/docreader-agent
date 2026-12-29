@@ -1,0 +1,157 @@
+{
+  "version": "0.1.0",
+  "erp": "priority",
+  "direction": "incoming",
+  "source_schema": "schemas/incoming_document.schema.json",
+  "notes": [
+    "Every Priority form, subform and field name is a candidate until confirmed against $metadata of the target installation. Set verified to true per entry once confirmed.",
+    "Code must refuse to write to Priority while any entry it would use has verified: false.",
+    "source: null means the value comes from a lookup or a decision, not directly from the extracted JSON."
+  ],
+  "gates": {
+    "accept_directions": ["incoming"],
+    "reject_doc_types": ["other"],
+    "block_write_if_unverified": true,
+    "send_to_review_if_warnings": true
+  },
+  "routing": {
+    "tax_invoice": "supplier_invoice",
+    "tax_invoice_receipt": "supplier_invoice",
+    "credit_note": null,
+    "delivery_note": "goods_receipt"
+  },
+  "routing_notes": {
+    "tax_invoice_receipt": "Creates the invoice only. The payment part is not mapped.",
+    "credit_note": "Not mapped. Send to manual review until the Priority form and sign convention are confirmed."
+  },
+  "entities": {
+    "supplier_invoice": {
+      "form": { "name": "PINVOICES", "verified": false },
+      "alternative_forms": [
+        {
+          "name": "YINVOICES",
+          "verified": false,
+          "note": "Possible form for invoices covering several receipts. Confirm which form this installation uses."
+        }
+      ],
+      "header": [
+        { "source": null, "target": "SUPNAME", "required": true, "lookup": "supplier_by_company_id", "verified": false },
+        { "source": "doc_number", "target": "BOOKNUM", "required": true, "verified": false },
+        { "source": "doc_date", "target": "IVDATE", "required": true, "verified": false },
+        { "source": "currency", "target": "CODE", "required": false, "lookup": "currency_code", "verified": false },
+        { "source": "po_numbers", "target": "ORDNAME", "required": false, "transform": "single_value_or_review", "verified": false },
+        { "source": "allocation_number", "target": null, "required": false, "verified": false, "note": "Target field unknown. Requirement is decided by rules.allocation_number." }
+      ],
+      "lines": {
+        "subform": { "name": "PINVOICEITEMS_SUBFORM", "verified": false },
+        "fields": [
+          { "source": null, "target": "PARTNAME", "required": true, "lookup": "part_by_supplier_sku", "verified": false },
+          { "source": "description", "target": "PDES", "required": false, "verified": false },
+          { "source": "quantity", "target": "TQUANT", "required": true, "verified": false },
+          { "source": "unit", "target": "TUNITNAME", "required": false, "lookup": "unit_code", "verified": false },
+          { "source": "unit_price", "target": "PRICE", "required": true, "verified": false },
+          { "source": "discount_pct", "target": "PERCENT", "required": false, "verified": false }
+        ]
+      },
+      "compare_only": ["totals.before_vat", "totals.vat_amount", "totals.total", "lines[].line_total"]
+    },
+    "goods_receipt": {
+      "form": { "name": "DOCUMENTS_P", "verified": false },
+      "header": [
+        { "source": null, "target": "SUPNAME", "required": true, "lookup": "supplier_by_company_id", "verified": false },
+        { "source": "doc_number", "target": "BOOKNUM", "required": true, "verified": false },
+        { "source": "doc_date", "target": "CURDATE", "required": true, "verified": false, "note": "Confirm whether to use the supplier's document date or the actual receipt date." },
+        { "source": "po_numbers", "target": "ORDNAME", "required": false, "transform": "single_value_or_review", "verified": false }
+      ],
+      "lines": {
+        "subform": { "name": "TRANSORDER_P_SUBFORM", "verified": false },
+        "fields": [
+          { "source": null, "target": "PARTNAME", "required": true, "lookup": "part_by_supplier_sku", "verified": false },
+          { "source": "quantity", "target": "TQUANT", "required": true, "verified": false },
+          { "source": "unit", "target": "TUNITNAME", "required": false, "lookup": "unit_code", "verified": false }
+        ]
+      },
+      "compare_only": []
+    }
+  },
+  "lookups": {
+    "supplier_by_company_id": {
+      "input": "supplier.company_id",
+      "form": { "name": "SUPPLIERS", "verified": false },
+      "match_field": { "name": "VATNUM", "verified": false },
+      "return_field": { "name": "SUPNAME", "verified": false },
+      "on_no_match": "review",
+      "on_multiple_matches": "review"
+    },
+    "part_by_supplier_sku": {
+      "input": ["SUPNAME", "lines[].sku"],
+      "form": { "name": null, "verified": false },
+      "note": "Source of the supplier-SKU to PARTNAME cross-reference is not yet defined. Never pass the supplier's SKU through as PARTNAME.",
+      "on_no_match": "review",
+      "on_multiple_matches": "review"
+    },
+    "currency_code": {
+      "input": "currency",
+      "values": {},
+      "note": "Fill with ISO 4217 to Priority currency codes from the installation.",
+      "on_no_match": "review"
+    },
+    "unit_code": {
+      "input": "lines[].unit",
+      "values": {},
+      "note": "Fill with printed unit names to Priority unit codes.",
+      "on_no_match": "review"
+    }
+  },
+  "transforms": {
+    "single_value_or_review": "Empty list: omit the field. One value: use it. More than one: send to review."
+  },
+  "rules": {
+    "vat": {
+      "enabled": true,
+      "applies_to": ["tax_invoice", "tax_invoice_receipt", "credit_note"],
+      "select_by": "doc_date",
+      "standard_rates": [
+        { "effective_from": "2015-10-01", "rate_pct": 17, "verified": false },
+        { "effective_from": "2025-01-01", "rate_pct": 18, "verified": false }
+      ],
+      "other_accepted_rates_pct": [0],
+      "amount_tolerance": 1.0,
+      "on_mismatch": "review"
+    },
+    "allocation_number": {
+      "enabled": true,
+      "applies_to": ["tax_invoice", "tax_invoice_receipt"],
+      "select_by": "doc_date",
+      "amount_field": "totals.before_vat",
+      "comparison": "greater_than",
+      "currency": "ILS",
+      "on_other_currency": "review",
+      "skip_if_vat_amount_is_zero": true,
+      "thresholds": [
+        { "effective_from": "2024-05-05", "amount": 25000, "verified": false },
+        { "effective_from": "2025-01-01", "amount": 20000, "verified": true },
+        { "effective_from": "2026-01-01", "amount": 10000, "verified": true },
+        { "effective_from": "2026-06-01", "amount": 5000, "verified": true }
+      ],
+      "threshold_source": "https://www.gov.il/en/service/request-assignment-number-for-tax-invoice",
+      "format": { "pattern": "^[0-9]{9}$", "verified": false },
+      "on_missing": "review",
+      "on_invalid_format": "review",
+      "note": "Confirm the zero-VAT exemption, treatment of credit notes and handling of an amount exactly at the threshold with your accountant."
+    },
+    "company_id": {
+      "length": 9,
+      "check_digit": true,
+      "on_invalid": "review"
+    },
+    "totals": {
+      "amount_tolerance": 1.0,
+      "on_mismatch": "review"
+    },
+    "duplicates": {
+      "key": ["supplier.company_id", "doc_type", "doc_number"],
+      "on_duplicate": "block"
+    }
+  }
+}
