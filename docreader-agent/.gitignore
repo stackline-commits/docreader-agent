@@ -1,0 +1,19 @@
+# סודות ומפתחות API
+.env
+.env.*
+!.env.example
+
+# סביבה וירטואלית וקבצי Python זמניים
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# הגדרות וקבצים של מערכת ההפעלה והעורך
+.DS_Store
+Thumbs.db
+.vscode/settings.json
+
+# תוצרי ריצה ולוגים מקומיים
+*.log
